@@ -1,0 +1,87 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 222 47% 4%;
+    --foreground: 210 40% 98%;
+    --card: 222 47% 6%;
+    --card-foreground: 210 40% 98%;
+    --popover: 222 47% 6%;
+    --popover-foreground: 210 40% 98%;
+    --primary: 142 76% 45%;
+    --primary-foreground: 222 47% 4%;
+    --secondary: 217 33% 12%;
+    --secondary-foreground: 210 40% 98%;
+    --muted: 217 33% 12%;
+    --muted-foreground: 215 20% 55%;
+    --accent: 199 89% 48%;
+    --accent-foreground: 222 47% 4%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 217 33% 15%;
+    --input: 217 33% 15%;
+    --ring: 142 76% 45%;
+    --chart-1: 142 76% 45%;
+    --chart-2: 0 84% 60%;
+    --chart-3: 199 89% 48%;
+    --chart-4: 45 93% 47%;
+    --chart-5: 262 83% 58%;
+    --radius: 0.75rem;
+
+    --neon-green: 142 76% 45%;
+    --neon-red: 0 84% 60%;
+    --neon-blue: 199 89% 48%;
+    --neon-yellow: 45 93% 47%;
+    --neon-purple: 262 83% 58%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+  
+  .glow-green {
+    box-shadow: 0 0 20px hsl(142 76% 45% / 0.3), 0 0 40px hsl(142 76% 45% / 0.1);
+  }
+  
+  .glow-red {
+    box-shadow: 0 0 20px hsl(0 84% 60% / 0.3), 0 0 40px hsl(0 84% 60% / 0.1);
+  }
+  
+  .glow-blue {
+    box-shadow: 0 0 20px hsl(199 89% 48% / 0.3), 0 0 40px hsl(199 89% 48% / 0.1);
+  }
+  
+  .text-glow-green {
+    text-shadow: 0 0 10px hsl(142 76% 45% / 0.5), 0 0 20px hsl(142 76% 45% / 0.3);
+  }
+  
+  .text-glow-red {
+    text-shadow: 0 0 10px hsl(0 84% 60% / 0.5), 0 0 20px hsl(0 84% 60% / 0.3);
+  }
+
+  .grid-pattern {
+    background-image: 
+      linear-gradient(to right, hsl(217 33% 15% / 0.5) 1px, transparent 1px),
+      linear-gradient(to bottom, hsl(217 33% 15% / 0.5) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+
+  .gradient-border {
+    background: linear-gradient(135deg, hsl(142 76% 45% / 0.2), hsl(199 89% 48% / 0.2));
+    border: 1px solid hsl(217 33% 20%);
+  }
+}
