@@ -102,8 +102,8 @@ class UserStrategy(Strategy):
 export default function TradingApp({
   backtests: propsBacktests,
   onSaveBacktest,
-  onRenameBacktest,
-  onDeleteBacktest,
+  onRenameBacktest: _onRenameBacktest,
+  onDeleteBacktest: _onDeleteBacktest,
   strategies: propsStrategies,
   onSaveStrategy,
   onDeleteStrategy,

@@ -5,6 +5,7 @@ import { Loader2 } from 'lucide-react';
 import { LoginPage, UserMenu } from '@/components/auth';
 import TradingApp from './TradingApp';
 import { api } from '@convex/_generated/api';
+import type { Id } from '@convex/_generated/dataModel';
 import { type BacktestResult, type SavedStrategy } from '@/lib/storage';
 import type { TimeFilters } from '@/components/trading';
 import type { Candle, Trade, EquityPoint, Metrics, TradeSetup } from '@/lib/api';
@@ -111,7 +112,7 @@ function AuthenticatedContent() {
 
   const handleRenameBacktest = async (args: { id: string; name?: string }) => {
     try {
-      await renameBacktestMutation({ id: args.id as any, name: args.name });
+      await renameBacktestMutation({ id: args.id as Id<"backtests">, name: args.name });
       return true;
     } catch {
       return false;
@@ -120,7 +121,7 @@ function AuthenticatedContent() {
 
   const handleDeleteBacktest = async (args: { id: string }) => {
     try {
-      await deleteBacktestMutation({ id: args.id as any });
+      await deleteBacktestMutation({ id: args.id as Id<"backtests"> });
       return true;
     } catch {
       return false;
@@ -143,7 +144,7 @@ function AuthenticatedContent() {
 
   const handleUpdateStrategy = async (args: { id: string; name?: string; code?: string }) => {
     try {
-      await updateStrategyMutation({ id: args.id as any, name: args.name, code: args.code });
+      await updateStrategyMutation({ id: args.id as Id<"strategies">, name: args.name, code: args.code });
       return true;
     } catch {
       return false;
@@ -152,7 +153,7 @@ function AuthenticatedContent() {
 
   const handleDeleteStrategy = async (args: { id: string }) => {
     try {
-      await deleteStrategyMutation({ id: args.id as any });
+      await deleteStrategyMutation({ id: args.id as Id<"strategies"> });
       return true;
     } catch {
       return false;
