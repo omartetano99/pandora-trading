@@ -1,0 +1,300 @@
+//@version=6
+// This Pine Script® strategy is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © ICT Multi-Step Sequential Strategy
+// Combines: 1H Swing (Bias), Displacement Detector (15m), CSD Setup (1min Logic)
+// 
+// RECOMMENDED: Run this strategy on a 15-MINUTE CHART for proper MTF behavior:
+// - Step 1: Builds 1H candles from 15M bars (same as original indicator)
+// - Step 2: Uses native 15M chart data (same as original indicator)
+// - Step 3: Fetches 1M intrabar data via request.security_lower_tf (same as original indicator)
+
+strategy("ICT Sequential Entry Strategy", shorttitle="ICT SEQ", overlay=true, 
+         max_labels_count=500, max_boxes_count=500, max_lines_count=500,
+         default_qty_type=strategy.fixed, default_qty_value=1,
+         initial_capital=100000, commission_type=strategy.commission.percent, commission_value=0.1)
+
+// ==========================================
+// 🛠 GLOBAL SETTINGS
+// ==========================================
+string g_settings = "═══════ STRATEGY SETTINGS ═══════"
+float riskReward = input.float(1.5, "Risk:Reward Ratio (R)", minval=0.5, step=0.1, group=g_settings, tooltip="Take Profit = Risk × this value")
+int atrLength = input.int(14, "ATR Length", minval=1, group=g_settings)
+float atrMultiplier = input.float(2.0, "ATR Multiplier for SL", minval=0.5, step=0.1, group=g_settings, tooltip="Stop Loss = Entry - (ATR × this value)")
+bool showDebug = input.bool(true, "Show Step Labels", group=g_settings)
+
+// ==========================================
+// 📊 POSITION SIZING
+// ==========================================
+string g_position = "═══════ POSITION SIZING ═══════"
+string instrumentType = input.string("Gold (XAUUSD)", "Instrument Type", options=["Gold (XAUUSD)", "MNQ (Micro Nasdaq)", "Custom"], group=g_position, tooltip="Select your trading instrument for proper position sizing")
+float goldLotSize = input.float(0.1, "Gold Lot Size", minval=0.01, step=0.01, group=g_position, tooltip="Position size in lots for Gold (XAUUSD). 0.1 = 0.1 lot")
+int mnqContracts = input.int(1, "MNQ Contracts", minval=1, group=g_position, tooltip="Number of contracts for MNQ")
+float customQty = input.float(1.0, "Custom Quantity", minval=0.01, step=0.01, group=g_position, tooltip="Custom position size for other instruments")
+
+// Calculate position size based on selected instrument
+float positionSize = switch instrumentType
+    "Gold (XAUUSD)" => goldLotSize
+    "MNQ (Micro Nasdaq)" => mnqContracts
+    "Custom" => customQty
+    => 1.0  // Default fallback
+
+// ATR Calculation
+float atrValue = ta.atr(atrLength)
+
+// Step 1 Settings (1H Swing)
+string g_step1 = "═══════ STEP 1: 1H SWING BIAS ═══════"
+color colorStep1 = input.color(color.blue, "Step 1 Candle Color", group=g_step1)
+
+// Step 2 Settings (Displacement - native chart TF)
+string g_step2 = "═══════ STEP 2: DISPLACEMENT ═══════"
+int minGapCandles = input.int(2, "Min Gap Candles", minval=2, group=g_step2, tooltip="Minimum candles between Reference High and Displacement")
+float bodyMultiplier = input.float(1.5, "Body Size Multiplier", minval=1.0, step=0.1, group=g_step2, tooltip="Displacement body must be this many times larger")
+color colorStep2 = input.color(color.purple, "Step 2 Candle Color", group=g_step2)
+
+// Step 3 Settings (CSD - 1min intrabar data)
+string g_step3 = "═══════ STEP 3: CSD SETUP (1MIN) ═══════"
+string analysisTf = input.timeframe("1", "CSD Analysis Timeframe", group=g_step3)
+color colorStep3 = input.color(color.green, "Step 3/Entry Candle Color", group=g_step3)
+
+// ==========================================
+// STATE MACHINE VARIABLES
+// ==========================================
+var int currentStep = 0          // 0=waiting for Step1, 1=waiting for Step2, 2=waiting for Step3
+var float step1SwingHigh = na    // Store the swing high price from Step 1
+var int step1BarIndex = 0        // Store when Step 1 triggered
+var float step2DispClose = na    // Store displacement candle close from Step 2
+var int step2BarIndex = 0        // Store when Step 2 triggered
+var float entryPrice = na        // Entry price for the trade
+var float stopLoss = na          // Stop loss level
+var float takeProfit = na        // Take profit level
+
+// Tracking for candle highlighting
+var bool highlightStep1 = false
+var bool highlightStep2 = false
+var bool highlightStep3 = false
+
+// Reset highlights each bar
+highlightStep1 := false
+highlightStep2 := false
+highlightStep3 := false
+
+// ==========================================
+// STEP 1: 1H SWING HIGH DETECTION (BULLISH BIAS)
+// EXACT LOGIC FROM ORIGINAL INDICATOR
+// Builds 1H candles from lower TF bars using ta.change(time("60"))
+// ==========================================
+
+// Detect new 1H bar - ta.change returns int, convert to bool
+bool is_new_hour = ta.change(time("60")) != 0
+
+// Variables for CURRENT (Developing) Block
+var float cur_open = na
+var float cur_high = 0.0
+var float cur_low = 1000000.0
+var int cur_high_idx = 0
+var int cur_start_idx = 0
+
+// Variables for HISTORY (3 Completed Blocks)
+var float high_right = 0.0
+var int idx_right = 0
+var float high_mid = 0.0
+var int idx_mid = 0
+var float high_left = 0.0
+
+// Step 1 signal
+bool step1Signal = false
+
+if is_new_hour
+    // FINALIZE THE PREVIOUS BLOCK
+    float block_close = close[1]
+    int block_end = bar_index[1]
+    
+    // SHIFT HISTORY
+    high_left := high_mid
+    high_mid := high_right
+    idx_mid := idx_right
+    high_right := cur_high
+    idx_right := cur_high_idx
+    
+    // CHECK SWING PATTERN - place ORANGE arrow at actual swing high location
+    if (high_left > 0) and (high_mid > high_left) and (high_mid > high_right)
+        step1Signal := true
+        // Orange arrow above swing high candle (sticks to candle)
+        label.new(x=idx_mid, y=high_mid, style=label.style_arrowdown, color=color.orange, size=size.small)
+    
+    // RESET FOR NEW BLOCK
+    cur_open := open
+    cur_high := high
+    cur_low := low
+    cur_high_idx := bar_index
+    cur_start_idx := bar_index
+else
+    // INSIDE THE BLOCK
+    cur_high := math.max(cur_high, high)
+    cur_low := math.min(cur_low, low)
+    if high == cur_high
+        cur_high_idx := bar_index
+
+// ==========================================
+// STEP 2: DISPLACEMENT DETECTION
+// EXACT LOGIC FROM ORIGINAL INDICATOR
+// Uses NATIVE chart timeframe data (no request.security)
+// ==========================================
+
+// Body size calculation (EXACT from original)
+getBody(int idx) => math.abs(close[idx] - open[idx])
+
+// Check if candle at 'lookback' bars ago is a Reference High (EXACT from original)
+isRefHigh() =>
+    int refIdx = minGapCandles + 1
+    high[refIdx] > high[refIdx - 1] and high[refIdx] > high[refIdx - 2]
+
+// Check Displacement conditions (EXACT from original)
+checkDisplacement() =>
+    if not isRefHigh()
+        false
+    else
+        int refIdx = minGapCandles + 1
+        float refHighPrice = high[refIdx]
+        float refBodySize = getBody(refIdx)
+        
+        // Current candle (displacement candidate)
+        float dispBodySize = getBody(0)
+        bool isBullish = close > open
+        bool closesAboveRef = close > refHighPrice
+        bool bodyIsLargeEnough = dispBodySize >= refBodySize * bodyMultiplier
+        
+        // All conditions must be true
+        isBullish and closesAboveRef and bodyIsLargeEnough
+
+bool step2Signal = checkDisplacement()
+
+// ==========================================
+// STEP 3: CSD SETUP (1MIN INTRABAR DATA)
+// EXACT LOGIC FROM ORIGINAL INDICATOR
+// Uses request.security_lower_tf to get 1min data
+// ==========================================
+
+// Fetch ALL 1-min bars within the current chart bar
+array<float> ltf_open = request.security_lower_tf(syminfo.tickerid, analysisTf, open)
+array<float> ltf_high = request.security_lower_tf(syminfo.tickerid, analysisTf, high)
+array<float> ltf_low = request.security_lower_tf(syminfo.tickerid, analysisTf, low)
+array<float> ltf_close = request.security_lower_tf(syminfo.tickerid, analysisTf, close)
+array<int> ltf_time = request.security_lower_tf(syminfo.tickerid, analysisTf, time)
+
+// CSD State Variables
+var float potential_ref_level = na
+var float active_ref_level = na
+var bool liquidity_sweep_event = false
+var float prev_close = na
+var float prev_open = na
+var float prev_low = na
+
+// Step 3 signal and entry data
+bool step3Signal = false
+float csdEntryPrice = na
+float csdStopLoss = na
+
+// Process each intrabar - runs ONLY when we're waiting for CSD (after displacement)
+// This prevents showing irrelevant CSD labels before the sequence is ready
+int intrabar_count = array.size(ltf_close)
+if intrabar_count > 0
+    for i = 0 to intrabar_count - 1
+        float bar_open = array.get(ltf_open, i)
+        float bar_high = array.get(ltf_high, i)
+        float bar_low = array.get(ltf_low, i)
+        float bar_close = array.get(ltf_close, i)
+        int bar_time = array.get(ltf_time, i)
+        
+        // STEP 1: FIND ANCHOR (Green -> Red transition)
+        bool is_red = bar_close < bar_open
+        bool prev_is_green = not na(prev_close) and prev_close > prev_open
+        bool anchor_found = is_red and prev_is_green
+        
+        if anchor_found
+            potential_ref_level := bar_open
+        
+        // STEP 2: CHECK FOR SWEEP
+        bool is_sweeping = not na(prev_low) and bar_low < prev_low
+        
+        if is_sweeping and not na(potential_ref_level)
+            liquidity_sweep_event := true
+            active_ref_level := potential_ref_level
+        
+        // STEP 3: CSD TRIGGER - Only process when we're in Step 2 (after displacement)
+        if liquidity_sweep_event and not na(active_ref_level)
+            if bar_close > active_ref_level
+                // Only register CSD signal and show label if displacement has occurred
+                if currentStep == 2
+                    step3Signal := true
+                    csdEntryPrice := bar_close
+                    csdStopLoss := bar_low
+                    
+                    // Show CSD label only after displacement (Step 2 completed)
+                    label.new(x=bar_time, y=bar_low, text="CSD",
+                              xloc=xloc.bar_time, yloc=yloc.belowbar,
+                              color=color.new(color.teal, 50), textcolor=color.white,
+                              style=label.style_label_up, size=size.tiny)
+                
+                // Reset CSD detection state regardless
+                liquidity_sweep_event := false
+                active_ref_level := na
+        
+        // Store previous bar data for next iteration
+        prev_close := bar_close
+        prev_open := bar_open
+        prev_low := bar_low
+
+// ===========================================
+// STATE MACHINE EXECUTION
+// Sequential step progression: 0 -> 1 -> 2 -> 3 -> Entry -> Reset
+// ==========================================
+
+// Step 0 -> 1: When 1H Swing High detected (Bullish Bias confirmed)
+if currentStep == 0 and step1Signal
+    currentStep := 1
+    step1SwingHigh := high_mid
+    step1BarIndex := bar_index
+    highlightStep1 := true
+    // No labels - using plotshape markers instead
+
+// Step 1 -> 2: When Displacement detected
+if currentStep == 1 and step2Signal
+    currentStep := 2
+    step2DispClose := close
+    step2BarIndex := bar_index
+    highlightStep2 := true
+    // Green arrow below displacement candle (sticks to candle)
+    label.new(x=bar_index, y=low, style=label.style_arrowup, color=color.green, size=size.small)
+
+// Step 2 -> Entry: When CSD pattern completes (must be AFTER displacement bar)
+if currentStep == 2 and step3Signal and bar_index > step2BarIndex
+    currentStep := 0  // Reset for next sequence
+    entryPrice := csdEntryPrice
+    highlightStep3 := true
+    
+    // Calculate SL using ATR × 2, and TP using 1.5R
+    float atrSL = atrValue * atrMultiplier
+    stopLoss := csdEntryPrice - atrSL
+    float risk = atrSL  // Risk is the ATR-based distance
+    takeProfit := csdEntryPrice + (risk * riskReward)
+    
+    // CSD pointer below entry candle (sticks to candle)
+    label.new(x=bar_index, y=low, text="▲ CSD", style=label.style_label_up, color=color.green, textcolor=color.white, size=size.tiny)
+    
+    // Small labels for entry/SL/TP levels (stick to the entry candle)
+    label.new(x=bar_index, y=entryPrice, text="ENTRY", style=label.style_label_left, color=color.new(color.green, 50), textcolor=color.white, size=size.tiny)
+    label.new(x=bar_index, y=stopLoss, text="SL", style=label.style_label_left, color=color.new(color.red, 50), textcolor=color.white, size=size.tiny)
+    label.new(x=bar_index, y=takeProfit, text="TP", style=label.style_label_left, color=color.new(color.blue, 50), textcolor=color.white, size=size.tiny)
+    
+    // Execute entry with instrument-specific position size
+    if strategy.position_size == 0
+        strategy.entry("Long", strategy.long, qty=positionSize)
+        strategy.exit("Exit", "Long", stop=stopLoss, limit=takeProfit)
+
+// ==========================================
+// ALERTS
+// ==========================================
+alertcondition(step1Signal and currentStep == 0, title="Step 1: Bullish Bias", message="1H Swing High detected!")
+alertcondition(step2Signal and currentStep == 1, title="Step 2: Displacement", message="Displacement detected!")
+alertcondition(step3Signal and currentStep == 2, title="Step 3: CSD Entry", message="CSD Entry triggered!")
